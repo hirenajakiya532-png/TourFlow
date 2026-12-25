@@ -55,3 +55,30 @@ One visitor pass connects entry/exit tracking, a prepaid cashless wallet, dining
   4. Part 4: Dining Cart CRUD & Atomic Checkout
   5. Part 5: Simple UI/API & Manager Summary
   6. Part 6: Automated Testing, Debugging & Interview Prep
+  ## 8. Locked MySQL Schema Contract (Part 1B — Reviewed)
+- **Data Types:** Use `BIGINT UNSIGNED` for primary/foreign keys and `DECIMAL(10, 2)` for all money fields (never `FLOAT`).
+- **UNIQUE Rules:**
+  - `passes.pass_code` (unique pass identifier)
+  - `wallets.user_id` (one wallet per user)
+  - `carts.user_id` (one active cart per user)
+  - `cart_items (cart_id, menu_item_id)` (no duplicate item rows; increment quantity instead)
+  - `orders.idempotency_key` (prevents duplicate orders on double-click / retries)
+- **CHECK / Domain Constraints:**
+  - `wallets.balance >= 0` and `wallet_transactions.balance_after >= 0`
+  - `wallet_transactions.amount > 0` with `tx_type` in (`RECHARGE`, `DEBIT`, `REFUND`) — reconcile as `SUM(RECHARGE + REFUND) - SUM(DEBIT) = wallets.balance`
+  - `cart_items.quantity >= 1`
+  - `menu_items.stock >= 0` (0 = Out of Stock, valid!) and `menu_items.price > 0`
+  - `menu_items.is_active` used to hide discontinued items instead of deleting rows
+  - `orders.total_amount >= 0`
+  - `passes.valid_to >= passes.valid_from`
+- **Historical Safety & Append-Only:**
+  - `order_items.unit_price` freezes the checkout price so later `menu_items.price` edits never alter past bills.
+  - `wallet_transactions` and `audit_logs` are append-only (no edits/deletes).
+  - `audit_logs` tracks `actor_user_id`, `target_user_id` (nullable), `entity_type`, `entity_id`, `old_value`, `new_value`, `reason`, `request_id`, and `created_at`.
+- **ON DELETE Rules:**
+  - `RESTRICT` for financial/historical tables (`orders`, `order_items`, `wallet_transactions`, `audit_logs`, referenced `menu_items`).
+  - `CASCADE` only for safe temporary child cleanup (e.g., `cart_items` when its parent `cart` is deleted).
+- **Core QA/Support SQL Checks:**
+  1. Low-stock menu items (`is_active = 1 AND stock <= threshold`).
+  2. Wallet balance vs. ledger sum reconciliation (`wallets.balance <> ledger_sum`).
+  3. Audit trail lookup by both `actor_user_id` and `target_user_id` / entity with `LIMIT`
